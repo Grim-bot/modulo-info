@@ -9,14 +9,10 @@ from typing import Any, Callable, List, Optional, Tuple, TypeVar, Union
 from docutils import nodes  # type: ignore
 from docutils.nodes import Node, system_message  # type: ignore
 from docutils.parsers.rst import directives  # type: ignore
-from myst_parser.main import MdParserConfig, to_html, to_tokens
+from myst_parser.config.main import MdParserConfig
 from sphinx.application import Sphinx
 from sphinx.util import logging
 from sphinx.util.docutils import SphinxDirective, SphinxRole, SphinxTranslator
-
-# import urllib
-# import zlib
-# import lzstring
 
 ## REF: https://www.sphinx-doc.org/en/master/extdev/index.html
 
@@ -177,8 +173,12 @@ class logic_diagram(nodes.Element, nodes.General):
 
 
 def begin_logic_diagram_html(self: SphinxTranslator, node: Node) -> None:
+    Falsy = (False, "false", "False", "0", None)
     content = node["content"].strip()
     ref = node["ref"]
+    autosave = node["autosave"] not in Falsy
+    norestore = node["norestore"] not in Falsy
+    id = node["id"]
     height = node["height"]
     mode = node["mode"]
     showonly = node["showonly"]
@@ -192,12 +192,23 @@ def begin_logic_diagram_html(self: SphinxTranslator, node: Node) -> None:
     self.body.append(tag.strip())
 
     attrs_str = ""
+    id_set = False
+    if id:
+        attrs_str += ' id="' + id + '"'
+        id_set = True
     if ref:
-        attrs_str += ' id="logic_' + ref + '"'
+        if not id_set:
+            attrs_str += ' id="logic_' + ref + '"'
+        else:
+            logger.warning("logic diagram has both id and ref attributes; ignoring ref")
     if mode:
         attrs_str += ' mode="' + mode + '"'
     if showonly:
         attrs_str += ' showonly="' + showonly + '"'
+    if autosave:
+        attrs_str += ' autosave'
+    if norestore:
+        attrs_str += ' norestore'
 
     self.body.append(
         "<logic-editor" + attrs_str + ">" + "\n" + '<script type="application/json">' + "\n" + content + "\n"
@@ -248,7 +259,7 @@ def begin_logic_diagram_latex(self: SphinxTranslator, node: Node) -> None:
             f"\n\\begin{{center}}\n  \\includegraphics[{includegraphics_options}]{{{target_file_relative}}}\n\\end{{center}}\n"
         )
     else:
-        self.body.append("\n \\fbox{logic diagram} \\\ ")
+        self.body.append("\n \\fbox{logic diagram} \\\\ ")
 
 
 def end_logic_diagram_latex(self: SphinxTranslator, node: Node) -> None:
@@ -265,6 +276,9 @@ class LogicDiagram(SphinxDirective):
     final_argument_whitespace = True
     option_spec = {
         "ref": directives.unchanged,
+        "id": directives.unchanged,  # alternative to ref
+        "autosave": directives.unchanged,
+        "norestore": directives.unchanged,
         "height": directives.positive_int,
         "mode": directive_mode,
         "showonly": directives.unchanged,
@@ -275,6 +289,9 @@ class LogicDiagram(SphinxDirective):
         self.assert_has_content()
 
         ref = self.options.get("ref", "")
+        id = self.options.get("id", "")
+        autosave = self.options.get("autosave", False)
+        norestore = self.options.get("norestore", False)
         height = self.options.get("height", 500)
         mode = self.options.get("mode", "")
         showonly = self.options.get("showonly", "")
@@ -283,6 +300,9 @@ class LogicDiagram(SphinxDirective):
             "",
             content="\n".join(self.content),
             ref=ref,
+            id=id,
+            autosave=autosave,
+            norestore=norestore,
             height=height,
             mode=mode,
             showonly=showonly,
@@ -330,7 +350,9 @@ class LogicHighlightRefRole(SphinxRole):
 def _render_inline(source: str, config: MdParserConfig) -> str:
     # WARNING: this should not be called when creating the nodes
     # as it screws up the global parser state
-    html = str(to_html(source, config=config)).strip()
+    # TODO MIGRATION
+    #html = str(to_html(source, config=config)).strip()
+    html = str(source).strip()
     if html.startswith("<p>") and html.endswith("</p>"):
         html = html[3:-4]
     return html
@@ -365,9 +387,22 @@ def end_logic_highlight_html(self: SphinxTranslator, node: Node) -> None:
 
 
 def _tex_escape(string: str) -> str:
-    return string.replace("&", "\\&").replace("$", "\\$").replace("{", "\\{").replace("}", "\\}").replace("%", "\\%").replace("_", "\\_").replace("#", "\\#").replace("\\", "\\textbackslash{}").replace("~", "\\textasciitilde{}").replace("^", "\\textasciicircum{}")
+    return (
+        string.replace("&", "\\&")
+        .replace("$", "\\$")
+        .replace("{", "\\{")
+        .replace("}", "\\}")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+        .replace("#", "\\#")
+        .replace("\\", "\\textbackslash{}")
+        .replace("~", "\\textasciitilde{}")
+        .replace("^", "\\textasciicircum{}")
+    )
 
 
+# TODO MIGRATION
+'''
 def _render_latex(source: str, config: MdParserConfig) -> str:
     """Render Markdown to LaTeX.
     This is a hack to fix the fact that role content is not parsed.
@@ -409,10 +444,12 @@ def _render_latex(source: str, config: MdParserConfig) -> str:
 
     return "".join(buf)
 
-
+'''
 def begin_logic_highlight_latex(self: SphinxTranslator, node: Node) -> None:
-    content = _render_latex(node["display"], node["config"])
+    #content = _render_latex(node["display"], node["config"])
+    content = node["display"].strip("_ ")
     self.body.append(content)
+
 
 
 def end_logic_highlight_latex(self: SphinxTranslator, node: Node) -> None:
@@ -489,6 +526,7 @@ def setup(app: Sphinx) -> None:
     app.add_node(
         logic_highlight,
         html=(begin_logic_highlight_html, end_logic_highlight_html),
+        # TODO MIGRATION
         latex=(begin_logic_highlight_latex, end_logic_highlight_latex),
     )
 
